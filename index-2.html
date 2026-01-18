@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<title>Lane Switch ULTIMATE+</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{
+ margin:0;
+ overflow:hidden;
+ font-family:Arial;
+ background:linear-gradient(#b3ffab,#12fff7)
+}
+canvas{display:block}
+
+/* ===== UI ===== */
+.box{
+ position:fixed;
+ background:#ffffffcc;
+ padding:8px 14px;
+ border-radius:14px;
+ font-weight:bold;
+ backdrop-filter:blur(6px);
+ font-size:13px;
+ z-index:15;
+}
+#ui{top:8px;left:50%;transform:translateX(-50%)}
+#menuBtn{top:8px;left:8px}
+#rankBtn{top:8px;right:8px}
+#nameBox{top:48px;left:50%;transform:translateX(-50%)}
+#replayBtn{
+ bottom:30px;
+ left:50%;
+ transform:translateX(-50%);
+ display:none;
+ cursor:pointer
+}
+
+.panel{
+ position:fixed;
+ top:48px;
+ background:#ffffffdd;
+ border-radius:16px;
+ padding:10px;
+ display:none;
+ font-size:12px;
+ z-index:30;
+}
+#menuPanel{left:8px}
+#rankPanel{right:8px;width:260px}
+
+button{
+ padding:10px 22px;
+ border:none;
+ border-radius:30px;
+ background:#222;
+ color:#fff;
+ font-weight:bold;
+ font-size:13px;
+ margin:4px;
+ cursor:pointer
+}
+
+/* ===== LOBBY ===== */
+#lobby{
+ position:fixed;
+ inset:0;
+ display:flex;
+ flex-direction:column;
+ align-items:center;
+ justify-content:center;
+ gap:18px;
+ z-index:20;
+ color:#fff;
+ text-align:center;
+ background:linear-gradient(120deg,#0b1d3a,#123c69,#1a5c7a);
+}
+#lobby h1{font-size:36px;margin:0}
+#lobbyMode{color:#ffd27d}
+#lobby button{
+ padding:14px 40px;
+ font-size:16px;
+ border-radius:40px;
+ background:linear-gradient(135deg,#ffd27d,#ffb703);
+ color:#3a2a00;
+}
+</style>
+</head>
+
+<body>
+
+<div id="lobby">
+ <h1>🌌 LANE SWITCH</h1>
+ <div>Chế độ: <span id="lobbyMode">NORMAL</span></div>
+ <button onclick="startGame()">▶ BẮT ĐẦU</button>
+</div>
+
+<div id="ui" class="box">
+ Score <span id="score">0</span> |
+ Speed <span id="spd">0</span> |
+ ❤️ <span id="reviveUI">0</span> |
+ <span id="mode">NORMAL</span>
+</div>
+
+<div id="menuBtn" class="box" onclick="backToLobby()">☰ MENU</div>
+<div id="rankBtn" class="box" onclick="toggle('rankPanel')">🏆 RANK</div>
+
+<div id="nameBox" class="box">
+ Tên: <input id="nameInput" placeholder="Nhập 1 lần">
+</div>
+
+<div id="replayBtn" class="box" onclick="replay()">🔄 CHƠI LẠI</div>
+
+<div id="menuPanel" class="panel">
+ <button onclick="setMode('NORMAL')">NORMAL</button>
+ <button onclick="setMode('HARD')">HARD</button>
+ <button onclick="setMode('SUPER')">SUPER</button>
+ <button onclick="setMode('MONSTER')">MONSTER</button>
+ <button onclick="setMode('EVOLUTION')">EVOLUTION</button>
+ <button onclick="setMode('NIGHT')">NIGHT</button>
+ <hr>
+ <button onclick="resetModeRank()">🔄 RESET MODE</button>
+</div>
+
+<div id="rankPanel" class="panel">
+ <div id="rankList"></div>
+</div>
+
+<canvas id="game"></canvas>
+
+<script>
+const c=document.getElementById("game");
+const x=c.getContext("2d");
+
+let lanes=[];
+function resize(){
+ c.width=innerWidth;
+ c.height=innerHeight;
+ lanes=[c.width/2-80,c.width/2+80];
+}
+window.onresize=resize;resize();
+
+let lane=0,score=0,speed=4,spawn=0;
+let obs=[],mode="NORMAL",gameOver=false;
+let revive=0,playing=false;
+
+/* ===== EVOLUTION ===== */
+const EVO_STEP=1000;
+const EVO_MAX=20;
+let evoLevel=0,evoFlash=0,shake=0;
+let evoNight=false;
+
+/* NAME */
+let playerName=localStorage.getItem("playerName")||"";
+const nameInput=document.getElementById("nameInput");
+if(playerName){nameInput.value=playerName;nameInput.disabled=true}
+nameInput.onchange=()=>{
+ if(!playerName&&nameInput.value.trim()){
+  playerName=nameInput.value.trim();
+  localStorage.setItem("playerName",playerName);
+  nameInput.disabled=true;
+ }
+};
+
+/* UI */
+function toggle(id){
+ ["menuPanel","rankPanel"].forEach(p=>{
+  if(p!==id)document.getElementById(p).style.display="none";
+ });
+ let el=document.getElementById(id);
+ el.style.display=el.style.display==="block"?"none":"block";
+}
+
+/* LOBBY */
+function startGame(){
+ document.getElementById("lobby").style.display="none";
+ document.getElementById("menuPanel").style.display="none";
+ playing=true;
+ init();
+}
+function backToLobby(){
+ playing=false;gameOver=false;
+ document.getElementById("lobby").style.display="flex";
+ document.getElementById("menuPanel").style.display="block";
+ document.getElementById("replayBtn").style.display="none";
+}
+
+/* MODE */
+function setMode(m){
+ mode=m;
+ document.getElementById("mode").innerText=m;
+ document.getElementById("lobbyMode").innerText=m;
+ showRank();
+}
+
+/* INIT – REVIVE THEO ĐỘ KHÓ */
+function reviveByMode(){
+ return {
+  NORMAL:3,
+  HARD:5,
+  SUPER:7,
+  MONSTER:10,
+  NIGHT:6,
+  EVOLUTION:5
+ }[mode] || 3;
+}
+
+function init(){
+ score=0;speed=4;spawn=0;obs=[];
+ revive=reviveByMode();
+ evoLevel=0;evoFlash=0;shake=0;evoNight=false;
+ gameOver=false;
+}
+
+/* REPLAY */
+function replay(){
+ playing=true;
+ init();
+ document.getElementById("replayBtn").style.display="none";
+}
+
+/* GAME */
+function spawnObs(){
+ obs.push({lane:Math.random()>0.5?0:1,y:-120,h:60+Math.random()*100});
+}
+
+/* EVOLUTION: CÀNG LÊN LEVEL → CÀNG NHIỀU REVIVE */
+function evoCheck(){
+ if(mode!=="EVOLUTION")return;
+ let lvl=Math.min(EVO_MAX,Math.floor(score/EVO_STEP));
+ if(lvl>evoLevel){
+  evoLevel=lvl;
+  speed+=0.6;
+
+  if(lvl%2===0) revive+=1;
+  if(lvl%5===0) revive+=2;
+
+  evoFlash=30;
+  shake=20;
+  if(lvl>=6)evoNight=true;
+ }
+}
+
+function update(){
+ if(!playing||gameOver)return;
+ spawn++;speed+=0.0018;
+ if(spawn>80){spawnObs();spawn=0}
+ obs.forEach(o=>o.y+=speed);
+ obs=obs.filter(o=>o.y<c.height+120);
+
+ obs.forEach(o=>{
+  if(o.lane===lane&&o.y+o.h>c.height-120&&o.y<c.height-80){
+   if(revive>0){revive--;obs=[]}
+   else{
+    gameOver=true;
+    document.getElementById("replayBtn").style.display="block";
+    saveRank();
+   }
+  }
+ });
+
+ evoCheck();
+ score++;
+
+ document.getElementById("score").innerText=score;
+ document.getElementById("spd").innerText=speed.toFixed(1);
+ document.getElementById("reviveUI").innerText=
+  mode==="EVOLUTION"?revive+" 🔥":revive;
+}
+
+/* DRAW */
+function draw(){
+ let dx=shake?(Math.random()*6-3):0;
+ let dy=shake?(Math.random()*6-3):0;
+ if(shake>0)shake--;
+ x.setTransform(1,0,0,1,dx,dy);
+ x.clearRect(-dx,-dy,c.width,c.height);
+
+ if(mode==="EVOLUTION"){
+  x.fillStyle=evoNight?"rgba(10,15,30,0.9)":`hsl(${(evoLevel*35)%360},40%,88%)`;
+  x.fillRect(-dx,-dy,c.width,c.height);
+ }
+
+ lanes.forEach(l=>{
+  x.fillStyle=evoNight?"#ffffff22":"#fff4";
+  x.fillRect(l-30,0,60,c.height);
+ });
+
+ x.fillStyle="#ff5252";
+ x.beginPath();
+ x.arc(lanes[lane],c.height-100,20,0,Math.PI*2);
+ x.fill();
+
+ obs.forEach(o=>{
+  x.fillStyle=evoNight?"#111":"#333";
+  x.fillRect(lanes[o.lane]-22,o.y,44,o.h);
+ });
+
+ if(evoFlash>0){
+  evoFlash--;
+  x.fillStyle="rgba(255,255,255,0.25)";
+  x.fillRect(0,0,c.width,c.height);
+ }
+ x.setTransform(1,0,0,1,0,0);
+}
+
+/* RANK */
+function rankKey(){return"rank_"+mode}
+function saveRank(){
+ if(!playerName)return;
+ let list=JSON.parse(localStorage.getItem(rankKey()))||[];
+ list.push({name:playerName,score});
+ list.sort((a,b)=>b.score-a.score);
+ localStorage.setItem(rankKey(),JSON.stringify(list.slice(0,10)));
+ showRank();
+}
+function showRank(){
+ let list=JSON.parse(localStorage.getItem(rankKey()))||[];
+ document.getElementById("rankList").innerHTML=
+ "<b>"+mode+" LEADERBOARD</b><br>"+
+ (list.map((r,i)=>`${i+1}. ${r.name} - ${r.score}`).join("<br>")||"Chưa có");
+}
+function resetModeRank(){
+ if(confirm("Reset rank "+mode+" ?")){
+  localStorage.removeItem(rankKey());showRank();
+ }
+}
+
+/* INPUT */
+c.onclick=()=>{if(playing&&!gameOver)lane=lane?0:1}
+
+/* LOOP */
+showRank();
+(function loop(){
+ update();draw();
+ requestAnimationFrame(loop);
+})();
+</script>
+
+</body>
+</html>
